@@ -5,6 +5,8 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -31,6 +33,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.animation.core.Animatable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
@@ -280,46 +283,76 @@ private fun ZoomableImageView(
     modifier: Modifier = Modifier,
     onSingleTap: (() -> Unit)? = null
 ) {
-    var scale by remember(url) { mutableFloatStateOf(1f) }
-    var offset by remember(url) { mutableStateOf(Offset.Zero) }
-
+    val scale = remember(url) { Animatable(1f) }
+    val offset = remember(url) { Animatable(Offset.Zero, Offset.VectorConverter) }
+    val scope = rememberCoroutineScope()
     val sizeState = remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
+    val reduceMotion = Settings.shared.reduceMotion
 
     Box(
         modifier = modifier
             .clipToBounds()
-            .onGloballyPositioned {
-                sizeState.value = it.size
-            }
+            .onGloballyPositioned { sizeState.value = it.size }
             .pointerInput(url) {
                 detectTransformGestures { _, pan, zoom, _ ->
-                    val newScale = (scale * zoom).coerceIn(1f, 8f)
-
-                    if (newScale != scale) {
-                        offset *= (newScale / scale)
+                    val currentScale = scale.value
+                    val newScale = (currentScale * zoom).coerceIn(1f, 8f)
+                    val scaledOffset = if (newScale != currentScale) {
+                        offset.value * (newScale / currentScale)
+                    } else {
+                        offset.value
                     }
-
                     val maxX = (sizeState.value.width * (newScale - 1f)) / 2f
                     val maxY = (sizeState.value.height * (newScale - 1f)) / 2f
-
-                    val newOffset = offset + pan
-                    offset = Offset(
+                    val newOffset = scaledOffset + pan
+                    val boundedOffset = Offset(
                         newOffset.x.coerceIn(-maxX, maxX),
                         newOffset.y.coerceIn(-maxY, maxY)
                     )
 
-                    scale = newScale
+                    scope.launch {
+                        scale.snapTo(newScale)
+                        offset.snapTo(boundedOffset)
+                    }
                 }
             }
-            .pointerInput(url) {
+            .pointerInput(url, reduceMotion) {
                 detectTapGestures(
-                    onDoubleTap = {
-                        if (scale > 1f) {
-                            scale = 1f
-                            offset = Offset.Zero
+                    onDoubleTap = { tap ->
+                        val zoomingOut = scale.value > 1f
+                        val targetScale = if (zoomingOut) 1f else 3f
+                        val viewport = sizeState.value
+                        val targetOffset = if (zoomingOut) {
+                            Offset.Zero
                         } else {
-                            scale = 3f
-                            offset = Offset.Zero
+                            val center = Offset(viewport.width / 2f, viewport.height / 2f)
+                            val desired = (tap - center) * (1f - targetScale)
+                            val maxX = (viewport.width * (targetScale - 1f)) / 2f
+                            val maxY = (viewport.height * (targetScale - 1f)) / 2f
+                            Offset(
+                                desired.x.coerceIn(-maxX, maxX),
+                                desired.y.coerceIn(-maxY, maxY)
+                            )
+                        }
+
+                        scope.launch {
+                            if (reduceMotion) {
+                                scale.snapTo(targetScale)
+                                offset.snapTo(targetOffset)
+                            } else {
+                                launch {
+                                    scale.animateTo(
+                                        targetScale,
+                                        animationSpec = tween(280, easing = FastOutSlowInEasing)
+                                    )
+                                }
+                                launch {
+                                    offset.animateTo(
+                                        targetOffset,
+                                        animationSpec = tween(280, easing = FastOutSlowInEasing)
+                                    )
+                                }
+                            }
                         }
                     },
                     onTap = { onSingleTap?.invoke() }
@@ -334,10 +367,10 @@ private fun ZoomableImageView(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
-                    translationX = offset.x
-                    translationY = offset.y
+                    scaleX = scale.value
+                    scaleY = scale.value
+                    translationX = offset.value.x
+                    translationY = offset.value.y
                 },
             contentScale = ContentScale.Fit
         )
