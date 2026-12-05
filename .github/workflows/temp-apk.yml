@@ -1,0 +1,39 @@
+name: Temporary Android APK
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [ main ]
+    paths:
+      - '.github/workflows/temp-apk.yml'
+      - '.github/workflows/reusable-android-build.yml'
+      - '.github/actions/**'
+      - 'build.gradle.kts'
+      - 'gradle.properties'
+      - 'gradle/**'
+      - 'gradlew'
+      - 'settings.gradle.kts'
+      - 'shared/**'
+      - 'androidApp/**'
+      - 'native/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: temp-apk-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build debug APK
+    uses: ./.github/workflows/reusable-android-build.yml
+    permissions:
+      contents: read
+    with:
+      variant: debug
+      upload-artifact: true
+      artifact-name: lampcord-debug-apk
+      cache-read-only: ${{ github.event_name == 'pull_request' }}
+    secrets:
+      GRADLE_ENCRYPTION_KEY: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
