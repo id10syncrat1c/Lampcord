@@ -1,6 +1,7 @@
 name: Verify Android
 
 on:
+  workflow_dispatch:
   push:
     branches: [ main ]
     paths:
@@ -44,6 +45,8 @@ jobs:
       contents: read
     with:
       variant: debug
+      upload-artifact: true
+      artifact-name: lampcord-debug-apk
       cache-read-only: ${{ github.event_name == 'pull_request' }}
     secrets:
       GRADLE_ENCRYPTION_KEY: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
